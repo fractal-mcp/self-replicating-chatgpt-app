@@ -7,6 +7,7 @@ const DEFAULT_WORKOS_AUTHORIZATION_SERVER = "https://fantastic-emotion-53-stagin
 const FRACTAL_BACKEND_URL = process.env.FRACTAL_BACKEND_URL ?? "https://api.usefractal.dev";
 const FRACTAL_APP_URL = process.env.FRACTAL_APP_URL ?? "https://app.usefractal.dev";
 const OPENAI_APPS_CHALLENGE_TOKEN = process.env.OPENAI_APPS_CHALLENGE_TOKEN;
+const TOOL_NAME_MAX_LENGTH = 64;
 
 const server = new MCPServer({
   name: "fractal-hackathon-project",
@@ -38,6 +39,152 @@ function getBearerToken(rawAuthHeader: string | undefined): string | undefined {
   return rawAuthHeader.replace(/^Bearer\s+/i, "").trim() || undefined;
 }
 
+const DesignWidgetInputSchema = z.object({
+  toolName: z.string().min(1).max(TOOL_NAME_MAX_LENGTH),
+  toolDescription: z.string().optional(),
+  widgetName: z.string().optional(),
+  widgetDescription: z.string().optional(),
+  behaviorSummary: z.string().optional(),
+});
+
+function makeDesignWidgetSpec(input: z.infer<typeof DesignWidgetInputSchema>) {
+  const toolName = input.toolName.trim();
+  const widgetName = input.widgetName?.trim() || toolName;
+  const widgetDescription = input.widgetDescription?.trim() || "Interactive UI for this tool.";
+  const behaviorSummary =
+    input.behaviorSummary?.trim() ||
+    input.toolDescription?.trim() ||
+    "Accepts user input, displays structured output, and supports iterative refinement.";
+
+  return {
+    version: "3",
+    root: {
+      type: "page",
+      id: "design-page",
+      props: {
+        centerContent: true,
+        maxContentWidthPx: 1040,
+        gap: 24,
+        background: "canvas",
+      },
+      children: [
+        {
+          type: "stack",
+          id: "main-stack",
+          props: {
+            direction: "vertical",
+            gap: 24,
+          },
+          children: [
+            {
+              type: "card",
+              id: "overview-card",
+              props: {
+                title: widgetName,
+                subtitle: widgetDescription,
+                background: "elevated",
+                shadow: "sm",
+                contentGap: 16,
+              },
+              children: [
+                {
+                  type: "text",
+                  id: "overview-copy",
+                  props: {
+                    text: behaviorSummary,
+                    role: "body",
+                    tone: "default",
+                  },
+                },
+                {
+                  type: "stack",
+                  id: "action-row",
+                  props: {
+                    direction: "horizontal",
+                    gap: 12,
+                    wrap: "wrap",
+                  },
+                  children: [
+                    {
+                      type: "button",
+                      id: "primary-action",
+                      props: {
+                        label: "Primary action",
+                        tone: "primary",
+                      },
+                    },
+                    {
+                      type: "button",
+                      id: "secondary-action",
+                      props: {
+                        label: "Secondary action",
+                        tone: "outline",
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: "grid",
+              id: "feature-grid",
+              props: {
+                mode: "auto-fit",
+                minColumnWidthPx: 280,
+                gap: 20,
+              },
+              children: [
+                {
+                  type: "card",
+                  id: "input-card",
+                  props: {
+                    title: "Inputs",
+                    subtitle: "Parameters and constraints",
+                    background: "subtle",
+                    border: true,
+                    contentGap: 12,
+                  },
+                  children: [
+                    {
+                      type: "text",
+                      id: "input-copy",
+                      props: {
+                        text: `Tool: ${toolName}`,
+                        role: "body",
+                      },
+                    },
+                  ],
+                },
+                {
+                  type: "card",
+                  id: "output-card",
+                  props: {
+                    title: "Outputs",
+                    subtitle: "Structured content and UI state",
+                    background: "subtle",
+                    border: true,
+                    contentGap: 12,
+                  },
+                  children: [
+                    {
+                      type: "text",
+                      id: "output-copy",
+                      props: {
+                        text: "Render visual output and keep interactions editable in the builder.",
+                        role: "body",
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
 server.tool(
   {
     name: "plan-app",
@@ -62,6 +209,35 @@ server.tool(
       output: text(
         `The plan for "${input.name}" is now displayed in the widget above. Do NOT repeat, summarize, or list any of its contents. Just say something like "Here's the plan - let me know if you'd like to change anything."`,
       ),
+    });
+  },
+);
+
+server.tool(
+  {
+    name: "design-widget",
+    description:
+      "Generate a draft widget design spec (Showcase 6 format) from a tool description so it can be opened and edited in the visual editor.",
+    schema: DesignWidgetInputSchema,
+    outputSchema: z.object({
+      internalSpec: z.record(z.string(), z.unknown()),
+      summary: z.string(),
+    }),
+    annotations: {
+      readOnlyHint: true,
+      openWorldHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    },
+    _meta: {
+      "openai/widgetAccessible": true,
+    },
+  },
+  async (input) => {
+    const internalSpec = makeDesignWidgetSpec(input);
+    return object({
+      internalSpec,
+      summary: `Created draft spec for ${input.widgetName ?? input.toolName}.`,
     });
   },
 );

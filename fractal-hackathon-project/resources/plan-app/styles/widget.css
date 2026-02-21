@@ -1001,6 +1001,12 @@
   gap: 12px;
 }
 
+.fr-design-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .fr-fullscreen-detail__title-wrap {
   display: grid;
   gap: 10px;
@@ -1034,6 +1040,18 @@
   border-radius: calc(var(--radius) + 4px);
   background: color-mix(in srgb, hsl(var(--background)) 96%, hsl(var(--muted)) 4%);
   padding: 12px;
+}
+
+.fr-design-editor {
+  gap: 10px;
+}
+
+.fr-puck-shell {
+  border: 1px solid color-mix(in srgb, hsl(var(--border)) 82%, transparent);
+  border-radius: calc(var(--radius) + 3px);
+  overflow: hidden;
+  background: #fff;
+  min-height: 420px;
 }
 
 .fr-fullscreen-detail__chips {

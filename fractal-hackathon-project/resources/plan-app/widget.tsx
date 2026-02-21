@@ -1,8 +1,11 @@
+import { Puck } from "@measured/puck";
 import { McpUseProvider, useCallTool, useWidget, type WidgetMetadata } from "mcp-use/react";
 import { useEffect, useRef, useState } from "react";
+import "@measured/puck/puck.css";
 
 import "./styles/tokens.css";
 import "./styles/widget.css";
+import "./styles/puck-showcase6.css";
 
 import type { AppPlan } from "./schema";
 import { AppPlanSchema } from "./schema";
@@ -10,6 +13,13 @@ import { Badge, Button, Card, CardHeader, CardInner, Code, Text } from "./compon
 import { ProgressSteps, type Step } from "./components/ui/progress-steps";
 import { StatusBadge, type StatusType } from "./components/ui/status-badge";
 import { cn } from "./lib/cn";
+import {
+  layoutSpecV3ToShowcase6Data,
+  showcase6Config,
+  showcase6InternalSpecSchema,
+  stabilizeShowcase6Data,
+  type Showcase6Data,
+} from "./editor/showcase6";
 
 export const widgetMetadata: WidgetMetadata = {
   description:
@@ -65,6 +75,19 @@ type ContinueInFractalOutput = {
 type StatusCheckOutput = {
   status?: string;
   isReady?: boolean;
+};
+
+type DesignWidgetInput = {
+  toolName: string;
+  toolDescription?: string;
+  widgetName?: string;
+  widgetDescription?: string;
+  behaviorSummary?: string;
+};
+
+type DesignWidgetOutput = {
+  internalSpec?: unknown;
+  summary?: string;
 };
 
 function extractColorValue(value: string): string | null {
@@ -268,7 +291,25 @@ function ToolCard({
   );
 }
 
-function ToolDetailPane({ tool, useCase }: { tool: Tool; useCase?: UseCase }) {
+function ToolDetailPane({
+  tool,
+  useCase,
+  onDesignWidget,
+  isDesigning,
+  designError,
+  designMessage,
+  designEditorData,
+  onDesignEditorChange,
+}: {
+  tool: Tool;
+  useCase?: UseCase;
+  onDesignWidget: () => void;
+  isDesigning: boolean;
+  designError?: string;
+  designMessage?: string;
+  designEditorData: Showcase6Data | null;
+  onDesignEditorChange: (nextData: Showcase6Data) => void;
+}) {
   const params = safeEntries(tool.parameters);
   const outputs = safeEntries(tool.outputs);
 
@@ -282,6 +323,11 @@ function ToolDetailPane({ tool, useCase }: { tool: Tool; useCase?: UseCase }) {
             {tool.responseType && <Badge variant="neutral">{tool.responseType}</Badge>}
             {tool.widget && <Badge variant="info">Widget</Badge>}
           </div>
+        </div>
+        <div className="fr-design-actions">
+          <Button variant="secondary" size="sm" onClick={onDesignWidget} disabled={isDesigning}>
+            {isDesigning ? "Designing..." : "Design"}
+          </Button>
         </div>
       </div>
 
@@ -336,6 +382,27 @@ function ToolDetailPane({ tool, useCase }: { tool: Tool; useCase?: UseCase }) {
           <Text>{tool.widget.description}</Text>
         </div>
       )}
+
+      {designError ? <p className="fr-error">{designError}</p> : null}
+      {!designError && designMessage ? <p className="fr-center-subtle">{designMessage}</p> : null}
+
+      <div className="fr-fullscreen-detail__section fr-design-editor">
+        <p className="fr-section-label">Widget Editor</p>
+        {designEditorData ? (
+          <div className="fr-puck-shell">
+            <Puck
+              config={showcase6Config}
+              data={designEditorData}
+              onChange={(nextData) => onDesignEditorChange(stabilizeShowcase6Data(nextData))}
+              onPublish={(nextData) => onDesignEditorChange(stabilizeShowcase6Data(nextData))}
+            />
+          </div>
+        ) : (
+          <p className="fr-center-subtle">
+            Click <strong>Design</strong> to generate a widget spec with <code>design-widget</code> and open it in the editor.
+          </p>
+        )}
+      </div>
     </section>
   );
 }
@@ -391,7 +458,7 @@ function LoadingCard({
 }
 
 const PlanAppWidget: React.FC = () => {
-  const { props, isPending, theme, displayMode, requestDisplayMode } = useWidget<AppPlan>();
+  const { props, isPending, theme, displayMode, requestDisplayMode, sendFollowUpMessage } = useWidget<AppPlan>();
 
   const { callTool: continueInFractal, status: submitStatus, data: submitData, error: submitError } = useCallTool<
     AppPlan,
@@ -401,10 +468,19 @@ const PlanAppWidget: React.FC = () => {
     { statusUrl: string },
     { structuredContent: StatusCheckOutput }
   >("check-fractal-project-status");
+  const {
+    callToolAsync: designWidgetAsync,
+    status: designWidgetStatus,
+    data: designWidgetData,
+    error: designWidgetError,
+  } = useCallTool<DesignWidgetInput, { structuredContent?: DesignWidgetOutput }>("design-widget");
 
   const [setupStatus, setSetupStatus] = useState<string | null>(null);
   const [setupReady, setSetupReady] = useState(false);
   const [activePanel, setActivePanel] = useState<"general" | number>("general");
+  const [designEditorData, setDesignEditorData] = useState<Showcase6Data | null>(null);
+  const [designWidgetMessage, setDesignWidgetMessage] = useState<string>("");
+  const [designWidgetParseError, setDesignWidgetParseError] = useState<string>("");
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const projectId = submitData?.structuredContent?.project?.id;
@@ -443,6 +519,23 @@ const PlanAppWidget: React.FC = () => {
     };
   }, [submitStatus, statusUrl, setupReady, pollSetupStatus]);
 
+  const parsedPlan = props ? AppPlanSchema.safeParse(props) : null;
+  const plan = parsedPlan?.success ? parsedPlan.data : null;
+  const tools = (plan?.tools ?? []) as Tool[];
+  const dataSources = (plan?.dataSources ?? []) as DataSource[];
+  const useCases = (plan?.useCases ?? []) as UseCase[];
+
+  useEffect(() => {
+    if (typeof activePanel === "number" && (activePanel < 0 || activePanel >= tools.length)) {
+      setActivePanel("general");
+    }
+  }, [activePanel, tools.length]);
+
+  useEffect(() => {
+    if (!designWidgetData) return;
+    console.log("[plan-app] design-widget response", designWidgetData);
+  }, [designWidgetData]);
+
   if (isPending) {
     return (
       <McpUseProvider autoSize>
@@ -457,25 +550,9 @@ const PlanAppWidget: React.FC = () => {
     );
   }
 
-  if (!props) {
+  if (!plan) {
     return null;
   }
-
-  const parsedPlan = AppPlanSchema.safeParse(props);
-  if (!parsedPlan.success) {
-    return null;
-  }
-
-  const plan = parsedPlan.data;
-  const tools = (plan.tools ?? []) as Tool[];
-  const dataSources = (plan.dataSources ?? []) as DataSource[];
-  const useCases = (plan.useCases ?? []) as UseCase[];
-
-  useEffect(() => {
-    if (typeof activePanel === "number" && (activePanel < 0 || activePanel >= tools.length)) {
-      setActivePanel("general");
-    }
-  }, [activePanel, tools.length]);
 
   if (submitStatus === "pending") {
     return (
@@ -550,6 +627,58 @@ const PlanAppWidget: React.FC = () => {
 
   const selectedTool = typeof activePanel === "number" ? tools[activePanel] : null;
   const selectedUseCase = typeof activePanel === "number" ? useCases[activePanel] : undefined;
+
+  const handleDesignWidget = async (tool: Tool, useCase?: UseCase) => {
+    const payload: DesignWidgetInput = {
+      toolName: tool.name,
+      toolDescription: tool.description,
+      widgetName: tool.widget?.name,
+      widgetDescription: tool.widget?.description,
+      behaviorSummary: [tool.fullDescription, useCase?.examplePrompt].filter(Boolean).join(" "),
+    };
+
+    const followupPrompt = [
+      "Use the design-widget tool now.",
+      `toolName: ${payload.toolName}`,
+      `widgetName: ${payload.widgetName ?? payload.toolName}`,
+      `widgetDescription: ${payload.widgetDescription ?? "No explicit widget description."}`,
+      `toolDescription: ${payload.toolDescription ?? "No description."}`,
+      `behaviorSummary: ${payload.behaviorSummary ?? "No extra behavior summary."}`,
+    ].join("\n");
+
+    try {
+      await sendFollowUpMessage(followupPrompt);
+    } catch (error) {
+      console.warn("[plan-app] sendFollowUpMessage failed", error);
+    }
+
+    try {
+      setDesignWidgetParseError("");
+      const response = await designWidgetAsync(payload);
+      console.log("[plan-app] design-widget direct call", response);
+
+      const structured = response?.structuredContent;
+      const internalSpec = structured?.internalSpec;
+
+      if (!internalSpec) {
+        setDesignWidgetParseError("design-widget returned no internalSpec.");
+        return;
+      }
+
+      const validated = showcase6InternalSpecSchema.safeParse(internalSpec);
+      if (!validated.success) {
+        const issue = validated.error.issues[0];
+        setDesignWidgetParseError(`Invalid spec: ${issue?.path.join(".") || "root"} ${issue?.message || ""}`.trim());
+        return;
+      }
+
+      const nextData = stabilizeShowcase6Data(layoutSpecV3ToShowcase6Data(validated.data));
+      setDesignEditorData(nextData);
+      setDesignWidgetMessage(structured?.summary ?? "Draft loaded.");
+    } catch (error) {
+      setDesignWidgetParseError(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   if (displayMode === "fullscreen") {
     return (
@@ -649,7 +778,18 @@ const PlanAppWidget: React.FC = () => {
                   )}
                 </section>
               ) : selectedTool ? (
-                <ToolDetailPane tool={selectedTool} useCase={selectedUseCase} />
+                <ToolDetailPane
+                  tool={selectedTool}
+                  useCase={selectedUseCase}
+                  onDesignWidget={() => void handleDesignWidget(selectedTool, selectedUseCase)}
+                  isDesigning={designWidgetStatus === "pending"}
+                  designError={
+                    designWidgetParseError || (designWidgetStatus === "error" ? String(designWidgetError ?? "Design failed.") : "")
+                  }
+                  designMessage={designWidgetMessage}
+                  designEditorData={designEditorData}
+                  onDesignEditorChange={setDesignEditorData}
+                />
               ) : null}
             </main>
           </div>
