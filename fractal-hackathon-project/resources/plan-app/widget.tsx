@@ -37,6 +37,9 @@ interface Tool {
   outputs?: Record<string, string>;
   uiOnlyOutputs?: string[];
   isReadOnly?: boolean;
+  openWorldHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
   responseType?: "component" | "json" | "both";
   widget?: {
     name: string;
@@ -84,8 +87,111 @@ function safeEntries(obj: Record<string, string> | undefined | null): [string, s
   return Object.entries(obj);
 }
 
-function StatBadge({ label, status }: { label: string; status: StatusType }) {
-  return <StatusBadge data={{ status }} appearance={{ label, showIcon: false, size: "sm" }} />;
+function hasFeature(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "number") return value > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "boolean") return value;
+  return true;
+}
+
+function IconGlyph({ kind }: { kind: "auth" | "storage" | "tools" | "write" | "danger" | "open-world" | "widget" | "idempotent" }) {
+  if (kind === "auth") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="3.5" y="7" width="9" height="6.5" rx="1.7" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M5.2 7V5.6a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === "storage") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <ellipse cx="8" cy="4" rx="4.7" ry="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <path d="M3.3 4v6.8c0 1.2 2.1 2.2 4.7 2.2s4.7-1 4.7-2.2V4" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  if (kind === "tools") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2.3" y="5.2" width="11.4" height="8.1" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M5.6 5.2V4.1c0-.8.6-1.4 1.4-1.4h2c.8 0 1.4.6 1.4 1.4v1.1M2.3 8.5h11.4" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === "write") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 11.8 11.7 3a1.1 1.1 0 0 1 1.6 0l.7.7a1.1 1.1 0 0 1 0 1.6L5.3 14H3z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (kind === "danger") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2.3 14 13H2z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        <path d="M8 6v3.7M8 11.8v.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === "open-world") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M2.6 8h10.8M8 2.6a9.6 9.6 0 0 1 0 10.8M8 2.6a9.6 9.6 0 0 0 0 10.8" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === "idempotent") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 7.2a4.6 4.6 0 0 1 7.7-2.9" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        <path d="m10.8 2.5.2 2.3 2.3-.2" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M13 8.8a4.6 4.6 0 0 1-7.7 2.9" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        <path d="m5.2 13.5-.2-2.3-2.3.2" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2.3" y="2.7" width="11.4" height="7.9" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M6 13h4M8 10.6V13" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function IconFlag({
+  kind,
+  active,
+  title,
+  count,
+}: {
+  kind: "auth" | "storage" | "tools" | "write" | "danger" | "open-world" | "widget" | "idempotent";
+  active: boolean;
+  title: string;
+  count?: number;
+}) {
+  return (
+    <span
+      className={cn("fr-icon-flag", !active && "fr-icon-flag--off")}
+      title={title}
+      data-tooltip={title}
+      aria-label={title}
+      tabIndex={0}
+    >
+      <IconGlyph kind={kind} />
+      {typeof count === "number" && <span className="fr-icon-flag__count">{count}</span>}
+    </span>
+  );
 }
 
 function DataSourceBadge({ type }: { type: string }) {
@@ -122,64 +228,115 @@ function getSetupSteps(status: string | null, ready: boolean): Step[] {
   ];
 }
 
-function ToolCard({ tool, useCase }: { tool: Tool; useCase?: UseCase }) {
-  const [expanded, setExpanded] = useState(false);
+function ToolCard({
+  tool,
+  onOpenFullscreen,
+}: {
+  tool: Tool;
+  onOpenFullscreen?: () => void;
+}) {
+  const isWrite = tool.isReadOnly === false;
 
+  return (
+    <div className="fr-tool">
+      <div className="fr-tool__row">
+        <div className="fr-tool__main">
+          <Code className="fr-tool__name">{tool.name ?? "Untitled"}</Code>
+          <div className="fr-tool__flags">
+            <IconFlag kind="write" active={isWrite} title={`isReadOnly: ${String(tool.isReadOnly ?? false)}`} />
+            <IconFlag kind="danger" active={hasFeature(tool.destructiveHint)} title={`destructiveHint: ${String(Boolean(tool.destructiveHint))}`} />
+            <IconFlag kind="open-world" active={hasFeature(tool.openWorldHint)} title={`openWorldHint: ${String(Boolean(tool.openWorldHint))}`} />
+            <IconFlag kind="idempotent" active={hasFeature(tool.idempotentHint)} title={`idempotentHint: ${String(Boolean(tool.idempotentHint))}`} />
+            <IconFlag kind="widget" active={hasFeature(tool.widget)} title={`widget: ${String(Boolean(tool.widget))}`} />
+          </div>
+          <span className="fr-tool__ghost" aria-hidden="true" />
+        </div>
+        {onOpenFullscreen && (
+          <button
+            className="fr-tool__open"
+            onClick={onOpenFullscreen}
+            type="button"
+            aria-label={`Open ${tool.name} in fullscreen`}
+            title="Open tool details in fullscreen"
+            data-tooltip="Open tool details in fullscreen"
+          >
+            <ExternalLinkIcon />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ToolDetailPane({ tool, useCase }: { tool: Tool; useCase?: UseCase }) {
   const params = safeEntries(tool.parameters);
   const outputs = safeEntries(tool.outputs);
 
   return (
-    <div className="fr-tool">
-      <button className="fr-tool__header" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
-        <Badge variant={tool.isReadOnly ? "success" : "warning"}>{tool.isReadOnly ? "Read" : "Write"}</Badge>
-        <Code className="fr-tool__name">{tool.name ?? "Untitled"}</Code>
-        {tool.widget && <Badge variant="info">Widget</Badge>}
-        <span className="fr-tool__icon">{expanded ? "−" : "+"}</span>
-      </button>
+    <section className="fr-fullscreen-detail">
+      <div className="fr-fullscreen-detail__header">
+        <div className="fr-fullscreen-detail__title-wrap">
+          <h3 className="fr-fullscreen-detail__title">{tool.name}</h3>
+          <div className="fr-badge-row">
+            <Badge variant={tool.isReadOnly ? "success" : "warning"}>{tool.isReadOnly ? "Read only" : "Writes data"}</Badge>
+            {tool.responseType && <Badge variant="neutral">{tool.responseType}</Badge>}
+            {tool.widget && <Badge variant="info">Widget</Badge>}
+          </div>
+        </div>
+      </div>
 
-      {expanded && (
-        <div className="fr-tool__body">
-          {tool.description && <Text>{tool.description}</Text>}
+      {tool.description && <p className="fr-fullscreen-detail__lead">{tool.description}</p>}
+      {tool.fullDescription && <p className="fr-fullscreen-detail__copy">{tool.fullDescription}</p>}
+      {useCase?.examplePrompt && <p className="fr-quote">&ldquo;{useCase.examplePrompt}&rdquo;</p>}
 
-          {useCase?.examplePrompt && <p className="fr-quote">&ldquo;{useCase.examplePrompt}&rdquo;</p>}
-
-          {params.length > 0 && (
-            <div>
-              <p className="fr-section-label">Parameters</p>
-              <div className="fr-kv">
-                {params.map(([name, desc]) => (
-                  <div key={name} className="fr-kv__row">
-                    <Code>{name}</Code>
-                    <Text>— {firstSentence(desc)}</Text>
-                  </div>
-                ))}
+      {params.length > 0 && (
+        <div className="fr-fullscreen-detail__section">
+          <p className="fr-section-label">Parameters</p>
+          <div className="fr-kv">
+            {params.map(([name, desc]) => (
+              <div key={name} className="fr-kv__row">
+                <Code>{name}</Code>
+                <Text>— {desc}</Text>
               </div>
-            </div>
-          )}
-
-          {outputs.length > 0 && (
-            <div>
-              <p className="fr-section-label">Outputs</p>
-              <div className="fr-kv">
-                {outputs.map(([name, desc]) => (
-                  <div key={name} className="fr-kv__row">
-                    <Code style={{ color: "#15803d" }}>{name}</Code>
-                    <Text>— {firstSentence(desc)}</Text>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {tool.widget && (
-            <div className="fr-widget-tile">
-              <Code>{tool.widget.name}</Code>
-              <Text>{firstSentence(tool.widget.description)}</Text>
-            </div>
-          )}
+            ))}
+          </div>
         </div>
       )}
-    </div>
+
+      {outputs.length > 0 && (
+        <div className="fr-fullscreen-detail__section">
+          <p className="fr-section-label">Outputs</p>
+          <div className="fr-kv">
+            {outputs.map(([name, desc]) => (
+              <div key={name} className="fr-kv__row">
+                <Code style={{ color: "#15803d" }}>{name}</Code>
+                <Text>— {desc}</Text>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tool.uiOnlyOutputs && tool.uiOnlyOutputs.length > 0 && (
+        <div className="fr-fullscreen-detail__section">
+          <p className="fr-section-label">UI-only Outputs</p>
+          <div className="fr-fullscreen-detail__chips">
+            {tool.uiOnlyOutputs.map((field) => (
+              <Code key={field} className="fr-fullscreen-detail__chip">
+                {field}
+              </Code>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tool.widget && (
+        <div className="fr-widget-tile">
+          <Code>{tool.widget.name}</Code>
+          <Text>{tool.widget.description}</Text>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -234,7 +391,7 @@ function LoadingCard({
 }
 
 const PlanAppWidget: React.FC = () => {
-  const { props, isPending, theme } = useWidget<AppPlan>();
+  const { props, isPending, theme, displayMode, requestDisplayMode } = useWidget<AppPlan>();
 
   const { callTool: continueInFractal, status: submitStatus, data: submitData, error: submitError } = useCallTool<
     AppPlan,
@@ -245,9 +402,9 @@ const PlanAppWidget: React.FC = () => {
     { structuredContent: StatusCheckOutput }
   >("check-fractal-project-status");
 
-  const [showTools, setShowTools] = useState(false);
   const [setupStatus, setSetupStatus] = useState<string | null>(null);
   const [setupReady, setSetupReady] = useState(false);
+  const [activePanel, setActivePanel] = useState<"general" | number>("general");
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const projectId = submitData?.structuredContent?.project?.id;
@@ -313,6 +470,12 @@ const PlanAppWidget: React.FC = () => {
   const tools = (plan.tools ?? []) as Tool[];
   const dataSources = (plan.dataSources ?? []) as DataSource[];
   const useCases = (plan.useCases ?? []) as UseCase[];
+
+  useEffect(() => {
+    if (typeof activePanel === "number" && (activePanel < 0 || activePanel >= tools.length)) {
+      setActivePanel("general");
+    }
+  }, [activePanel, tools.length]);
 
   if (submitStatus === "pending") {
     return (
@@ -380,6 +543,121 @@ const PlanAppWidget: React.FC = () => {
     continueInFractal(plan);
   };
 
+  const openToolInFullscreen = (toolIndex: number) => {
+    setActivePanel(toolIndex);
+    void requestDisplayMode("fullscreen");
+  };
+
+  const selectedTool = typeof activePanel === "number" ? tools[activePanel] : null;
+  const selectedUseCase = typeof activePanel === "number" ? useCases[activePanel] : undefined;
+
+  if (displayMode === "fullscreen") {
+    return (
+      <McpUseProvider autoSize>
+        <div className="fractal-widget fr-fullscreen-root" data-theme={theme}>
+          <div className="fr-fullscreen-layout">
+            <aside className="fr-fullscreen-sidebar">
+              <div className="fr-fullscreen-sidebar__brand">
+                <p className="fr-fullscreen-sidebar__kicker">Planner</p>
+                <h2 className="fr-fullscreen-sidebar__title">{plan.name}</h2>
+              </div>
+
+              <div className="fr-fullscreen-sidebar__section">
+                <p className="fr-section-label">General</p>
+                <button
+                  className={cn("fr-fullscreen-nav", activePanel === "general" && "fr-fullscreen-nav--active")}
+                  onClick={() => setActivePanel("general")}
+                >
+                  Overview
+                </button>
+              </div>
+
+              <div className="fr-fullscreen-sidebar__section">
+                <p className="fr-section-label">Tools</p>
+                <div className="fr-fullscreen-sidebar__tools">
+                  {tools.map((tool, index) => (
+                    <button
+                      key={`${tool.name}-${index}`}
+                      className={cn("fr-fullscreen-nav", activePanel === index && "fr-fullscreen-nav--active")}
+                      onClick={() => setActivePanel(index)}
+                    >
+                      <span className="fr-fullscreen-nav__name">{tool.name}</span>
+                      {tool.widget && (
+                        <span className="fr-fullscreen-nav__meta" title="widget: true" data-tooltip="widget: true" aria-label="widget: true" tabIndex={0}>
+                          <IconGlyph kind="widget" />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </aside>
+
+            <main className="fr-fullscreen-main">
+              <div className="fr-fullscreen-main__topbar">
+                <div>
+                  <p className="fr-fullscreen-main__eyebrow">
+                    {activePanel === "general" ? "General" : `Tool ${typeof activePanel === "number" ? activePanel + 1 : ""}`}
+                  </p>
+                  <h3 className="fr-fullscreen-main__heading">
+                    {activePanel === "general" ? "MCP Configuration" : selectedTool?.name ?? "Tool"}
+                  </h3>
+                </div>
+                <div className="fr-fullscreen-main__actions">
+                  <Button variant="outline" size="sm" onClick={() => void requestDisplayMode("inline")}>
+                    Exit fullscreen
+                  </Button>
+                  <Button variant={submitStatus === "error" ? "danger" : "branding"} size="sm" onClick={handleSubmit}>
+                    Build in Fractal
+                  </Button>
+                </div>
+              </div>
+
+              {activePanel === "general" ? (
+                <section className="fr-fullscreen-general">
+                  <p className="fr-fullscreen-detail__lead">{plan.description}</p>
+                  {plan.overview && <p className="fr-fullscreen-detail__copy">{plan.overview}</p>}
+
+                  <div className="fr-badge-row">
+                    <IconFlag kind="auth" active={hasFeature(plan.authRequired)} title={`authRequired: ${String(Boolean(plan.authRequired))}`} />
+                    <IconFlag kind="storage" active={hasFeature(plan.requiresStorage)} title={`requiresStorage: ${String(Boolean(plan.requiresStorage))}`} />
+                    <IconFlag kind="tools" active={hasFeature(tools.length)} title={`tools: ${tools.length}`} count={tools.length} />
+                  </div>
+
+                  {dataSources.length > 0 && (
+                    <div className="fr-fullscreen-detail__section">
+                      <p className="fr-section-label">Data Sources</p>
+                      <div className="fr-list">
+                        {dataSources.map((ds, i) => (
+                          <div key={i} className="fr-tile">
+                            <DataSourceBadge type={ds.type} />
+                            <Code>{ds.name}</Code>
+                            {ds.specReference && (
+                              <a
+                                href={ds.specReference.startsWith("http") ? ds.specReference : undefined}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="fr-doc-link"
+                              >
+                                Docs
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              ) : selectedTool ? (
+                <ToolDetailPane tool={selectedTool} useCase={selectedUseCase} />
+              ) : null}
+            </main>
+          </div>
+        </div>
+      </McpUseProvider>
+    );
+  }
+
   return (
     <McpUseProvider autoSize>
       <div className="fractal-widget" data-theme={theme}>
@@ -393,15 +671,9 @@ const PlanAppWidget: React.FC = () => {
             <div className="fr-section-stack">
               <section className="fr-section">
                 <div className="fr-badge-row">
-                  <StatBadge
-                    label={plan.authRequired ? "Auth Required" : "No Auth"}
-                    status={plan.authRequired ? "warning" : "pending"}
-                  />
-                  <StatBadge
-                    label={plan.requiresStorage ? "Storage Needed" : "No Storage"}
-                    status={plan.requiresStorage ? "processing" : "pending"}
-                  />
-                  <StatBadge label={`${tools.length} Tool${tools.length !== 1 ? "s" : ""}`} status="success" />
+                  <IconFlag kind="auth" active={hasFeature(plan.authRequired)} title={`authRequired: ${String(Boolean(plan.authRequired))}`} />
+                  <IconFlag kind="storage" active={hasFeature(plan.requiresStorage)} title={`requiresStorage: ${String(Boolean(plan.requiresStorage))}`} />
+                  <IconFlag kind="tools" active={hasFeature(tools.length)} title={`tools: ${tools.length}`} count={tools.length} />
                 </div>
               </section>
 
@@ -448,17 +720,12 @@ const PlanAppWidget: React.FC = () => {
 
               {tools.length > 0 && (
                 <section className="fr-section">
-                  <button className="fr-accordion-trigger" onClick={() => setShowTools((v) => !v)} aria-expanded={showTools}>
-                    <span className="fr-section-label">Tools &amp; Use Cases ({tools.length})</span>
-                    <span className="fr-accordion-icon">{showTools ? "−" : "+"}</span>
-                  </button>
-                  {showTools && (
-                    <div>
-                      {tools.map((tool, i) => (
-                        <ToolCard key={i} tool={tool} useCase={useCases[i]} />
-                      ))}
-                    </div>
-                  )}
+                  <p className="fr-section-label">Tools &amp; Use Cases ({tools.length})</p>
+                  <div>
+                    {tools.map((tool, i) => (
+                      <ToolCard key={i} tool={tool} onOpenFullscreen={() => openToolInFullscreen(i)} />
+                    ))}
+                  </div>
                 </section>
               )}
 

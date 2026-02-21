@@ -13,6 +13,9 @@ export const ToolSchema = z.object({
   outputs: z.record(z.string(), z.string()).optional().describe("Output field name -> description"),
   uiOnlyOutputs: z.array(z.string()).optional().describe("Output fields shown to UI but hidden from chatbot"),
   isReadOnly: z.boolean().optional().describe("If true, system can skip confirmation prompts"),
+  openWorldHint: z.boolean().optional().describe("Whether the tool can reach broad/external systems"),
+  destructiveHint: z.boolean().optional().describe("Whether the tool can mutate/delete state"),
+  idempotentHint: z.boolean().optional().describe("Whether repeated calls produce equivalent effects"),
   responseType: z.enum(["component", "json", "both"]).optional().describe("What the tool returns"),
   widget: WidgetSchema.optional().describe("UI component returned by this tool"),
 });
