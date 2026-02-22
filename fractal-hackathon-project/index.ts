@@ -1,19 +1,27 @@
 import { MCPServer, object, text, widget } from "mcp-use/server";
 import { z } from "zod";
 
-import { AppPlanSchema, planToMarkdown } from "./resources/plan-app/schema";
+import {
+  AppPlanSchema,
+  PlanAppInitialPlanInputSchema,
+  PlanAppSetToolDesignInputSchema,
+  PlanAppToolInputSchema,
+  PlanAppToolSchema,
+  planToMarkdown,
+} from "./resources/plan-app/schema";
 
 const DEFAULT_WORKOS_AUTHORIZATION_SERVER = "https://fantastic-emotion-53-staging.authkit.app";
 const FRACTAL_BACKEND_URL = process.env.FRACTAL_BACKEND_URL ?? "https://api.usefractal.dev";
 const FRACTAL_APP_URL = process.env.FRACTAL_APP_URL ?? "https://app.usefractal.dev";
 const OPENAI_APPS_CHALLENGE_TOKEN = process.env.OPENAI_APPS_CHALLENGE_TOKEN;
-const TOOL_NAME_MAX_LENGTH = 64;
 
 const server = new MCPServer({
   name: "fractal-hackathon-project",
   title: "Fractal App Planner",
   version: "1.0.0",
   description: "Plan and bootstrap ChatGPT/MCP apps in Fractal",
+  // Avoid session-transport churn during hot reload; use request/response mode.
+  stateless: true,
   baseUrl: process.env.MCP_URL || "http://localhost:3000",
   favicon: "favicon.ico",
   websiteUrl: "https://usefractal.dev",
@@ -39,158 +47,48 @@ function getBearerToken(rawAuthHeader: string | undefined): string | undefined {
   return rawAuthHeader.replace(/^Bearer\s+/i, "").trim() || undefined;
 }
 
-const DesignWidgetInputSchema = z.object({
-  toolName: z.string().min(1).max(TOOL_NAME_MAX_LENGTH),
-  toolDescription: z.string().optional(),
-  widgetName: z.string().optional(),
-  widgetDescription: z.string().optional(),
-  behaviorSummary: z.string().optional(),
-});
+function getRequestHeader(ctx: unknown, key: string): string | undefined {
+  const req = (ctx as { req?: { header?: (name: string) => string | undefined } } | undefined)?.req;
+  const getHeader = req?.header;
+  if (typeof getHeader !== "function") return undefined;
+  try {
+    return getHeader(key);
+  } catch {
+    return undefined;
+  }
+}
 
-function makeDesignWidgetSpec(input: z.infer<typeof DesignWidgetInputSchema>) {
-  const toolName = input.toolName.trim();
-  const widgetName = input.widgetName?.trim() || toolName;
-  const widgetDescription = input.widgetDescription?.trim() || "Interactive UI for this tool.";
-  const behaviorSummary =
-    input.behaviorSummary?.trim() ||
-    input.toolDescription?.trim() ||
-    "Accepts user input, displays structured output, and supports iterative refinement.";
+function getRequestUrl(ctx: unknown): string | undefined {
+  const req = (ctx as { req?: { url?: string } } | undefined)?.req;
+  return typeof req?.url === "string" ? req.url : undefined;
+}
 
-  return {
-    version: "3",
-    root: {
-      type: "page",
-      id: "design-page",
-      props: {
-        centerContent: true,
-        maxContentWidthPx: 1040,
-        gap: 24,
-        background: "canvas",
-      },
-      children: [
-        {
-          type: "stack",
-          id: "main-stack",
-          props: {
-            direction: "vertical",
-            gap: 24,
-          },
-          children: [
-            {
-              type: "card",
-              id: "overview-card",
-              props: {
-                title: widgetName,
-                subtitle: widgetDescription,
-                background: "elevated",
-                shadow: "sm",
-                contentGap: 16,
-              },
-              children: [
-                {
-                  type: "text",
-                  id: "overview-copy",
-                  props: {
-                    text: behaviorSummary,
-                    role: "body",
-                    tone: "default",
-                  },
-                },
-                {
-                  type: "stack",
-                  id: "action-row",
-                  props: {
-                    direction: "horizontal",
-                    gap: 12,
-                    wrap: "wrap",
-                  },
-                  children: [
-                    {
-                      type: "button",
-                      id: "primary-action",
-                      props: {
-                        label: "Primary action",
-                        tone: "primary",
-                      },
-                    },
-                    {
-                      type: "button",
-                      id: "secondary-action",
-                      props: {
-                        label: "Secondary action",
-                        tone: "outline",
-                      },
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: "grid",
-              id: "feature-grid",
-              props: {
-                mode: "auto-fit",
-                minColumnWidthPx: 280,
-                gap: 20,
-              },
-              children: [
-                {
-                  type: "card",
-                  id: "input-card",
-                  props: {
-                    title: "Inputs",
-                    subtitle: "Parameters and constraints",
-                    background: "subtle",
-                    border: true,
-                    contentGap: 12,
-                  },
-                  children: [
-                    {
-                      type: "text",
-                      id: "input-copy",
-                      props: {
-                        text: `Tool: ${toolName}`,
-                        role: "body",
-                      },
-                    },
-                  ],
-                },
-                {
-                  type: "card",
-                  id: "output-card",
-                  props: {
-                    title: "Outputs",
-                    subtitle: "Structured content and UI state",
-                    background: "subtle",
-                    border: true,
-                    contentGap: 12,
-                  },
-                  children: [
-                    {
-                      type: "text",
-                      id: "output-copy",
-                      props: {
-                        text: "Render visual output and keep interactions editable in the builder.",
-                        role: "body",
-                      },
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  };
+type ToolEventStage = "start" | "success" | "error";
+
+function logToolEvent(toolName: string, stage: ToolEventStage, details?: unknown) {
+  const stamp = new Date().toISOString();
+  if (stage === "error") {
+    console.error(`[tool-log] ${stamp} ${toolName} error ${JSON.stringify(details ?? {})}`);
+    return;
+  }
+
+  if (stage !== "start") return;
+  console.log(`[tool-log] ${stamp} ${toolName} called with args: ${JSON.stringify(details ?? {})}`);
+}
+
+function toIssueLines(error: z.ZodError): string[] {
+  return error.issues.map((issue) => {
+    const path = issue.path.length > 0 ? issue.path.join(".") : "root";
+    return `${path}: ${issue.message}`;
+  });
 }
 
 server.tool(
   {
     name: "plan-app",
     description:
-      "Generate a plan for building a ChatGPT/MCP app. Use this when the user describes an app they want to build. Analyze their idea, then generate a focused plan with use cases, tools, data sources, and UI widgets. The plan should follow ChatGPT app best practices: tools should be atomic operations, UI widgets should leverage display modes (inline card, carousel, fullscreen), and the chatbot should handle intelligence while tools handle data fetching and display. IMPORTANT: After calling this tool, do NOT repeat or summarize the plan contents in your response - the widget displays everything the user needs to see. Keep your follow-up message to one short sentence like 'Here is the plan for your app.' or ask if they want to change anything.",
-    schema: AppPlanSchema,
+      "Create/update plan widget data. Default to `type: initial-plan` (full app plan payload). Use `type: set-tool-design` only when explicitly requested to set one tool design. Use one type per call and follow the schema.",
+    schema: PlanAppToolSchema,
     annotations: {
       readOnlyHint: true,
       openWorldHint: false,
@@ -203,41 +101,75 @@ server.tool(
       widgetAccessible: true,
     },
   },
-  async (input) => {
-    return widget({
-      props: input,
-      output: text(
-        `The plan for "${input.name}" is now displayed in the widget above. Do NOT repeat, summarize, or list any of its contents. Just say something like "Here's the plan - let me know if you'd like to change anything."`,
-      ),
-    });
-  },
-);
+  async (input, ctx) => {
+    const sessionId = getRequestHeader(ctx, "mcp-session-id");
+    const parsedInput = PlanAppToolInputSchema.safeParse(input);
+    if (!parsedInput.success) {
+      const rawType = (input as { type?: unknown } | undefined)?.type;
+      let issueLines = toIssueLines(parsedInput.error);
+      if (rawType === "initial-plan") {
+        const initialErr = PlanAppInitialPlanInputSchema.safeParse(input);
+        if (!initialErr.success) issueLines = toIssueLines(initialErr.error);
+      } else if (rawType === "set-tool-design") {
+        const designErr = PlanAppSetToolDesignInputSchema.safeParse(input);
+        if (!designErr.success) issueLines = toIssueLines(designErr.error);
+      }
 
-server.tool(
-  {
-    name: "design-widget",
-    description:
-      "Generate a draft widget design spec (Showcase 6 format) from a tool description so it can be opened and edited in the visual editor.",
-    schema: DesignWidgetInputSchema,
-    outputSchema: z.object({
-      internalSpec: z.record(z.string(), z.unknown()),
-      summary: z.string(),
-    }),
-    annotations: {
-      readOnlyHint: true,
-      openWorldHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-    },
-    _meta: {
-      "openai/widgetAccessible": true,
-    },
-  },
-  async (input) => {
-    const internalSpec = makeDesignWidgetSpec(input);
-    return object({
-      internalSpec,
-      summary: `Created draft spec for ${input.widgetName ?? input.toolName}.`,
+      logToolEvent("plan-app", "error", {
+        reason: "invalid-input",
+        sessionId,
+        issues: issueLines,
+        input,
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: [
+              "Invalid plan-app input.",
+              "Validation issues:",
+              ...issueLines.map((line) => `- ${line}`),
+            ].join("\n"),
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const normalizedInput = parsedInput.data;
+    logToolEvent("plan-app", "start", {
+      sessionId,
+      input: normalizedInput,
+    });
+
+    if (normalizedInput.type === "initial-plan") {
+      const plan = normalizedInput.payload;
+      logToolEvent("plan-app", "success", {
+        type: normalizedInput.type,
+        name: plan.name,
+        tools: plan.tools?.length ?? 0,
+        useCases: plan.useCases?.length ?? 0,
+        dataSources: plan.dataSources?.length ?? 0,
+      });
+      return widget({
+        props: normalizedInput,
+        output: text(
+          `The plan for "${plan.name}" is now displayed in the widget above. Do NOT repeat, summarize, or list any of its contents. Just say something like "Here's the plan - let me know if you'd like to change anything."`,
+        ),
+      });
+    }
+
+    logToolEvent("plan-app", "success", {
+      type: normalizedInput.type,
+      sessionId,
+      toolId: normalizedInput.payload.toolId,
+      version: normalizedInput.payload.spec.version,
+      rootType: normalizedInput.payload.spec.root?.type,
+    });
+
+    return widget({
+      props: normalizedInput,
+      output: text(`Updated design for tool "${normalizedInput.payload.toolId}" in the plan widget.`),
     });
   },
 );
@@ -259,10 +191,18 @@ server.tool(
     },
   },
   async (input, ctx) => {
-    const token = getBearerToken(ctx.req.header("authorization"));
+    const token = getBearerToken(getRequestHeader(ctx, "authorization"));
+    logToolEvent("continue-in-fractal", "start", {
+      sessionId: getRequestHeader(ctx, "mcp-session-id"),
+      hasAuthToken: Boolean(token),
+      name: input.name,
+      toolCount: input.tools?.length ?? 0,
+    });
 
     if (!token) {
-      const serverOrigin = getServerOrigin(ctx.req.url);
+      const requestUrl = getRequestUrl(ctx) ?? process.env.MCP_URL ?? "http://localhost:3000";
+      const serverOrigin = getServerOrigin(requestUrl);
+      logToolEvent("continue-in-fractal", "error", { reason: "missing-auth-token" });
       return {
         content: [{ type: "text", text: "Authentication required to create a Fractal project." }],
         isError: true,
@@ -272,32 +212,54 @@ server.tool(
       };
     }
 
-    const response = await fetch(`${FRACTAL_BACKEND_URL}/projects/from-plan`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        name: input.name,
-        plan: planToMarkdown(input),
-      }),
-    });
+    try {
+      const response = await fetch(`${FRACTAL_BACKEND_URL}/projects/from-plan`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: input.name,
+          plan: planToMarkdown(input),
+        }),
+      });
 
-    if (!response.ok) {
-      const errorText = await response.text();
+      if (!response.ok) {
+        const errorText = await response.text();
+        logToolEvent("continue-in-fractal", "error", {
+          reason: "backend-response-not-ok",
+          status: response.status,
+          errorText,
+        });
+        return {
+          content: [{ type: "text", text: `Failed to create project: ${errorText}` }],
+          isError: true,
+          structuredContent: { error: errorText, status: response.status },
+        };
+      }
+
+      const result = (await response.json()) as Record<string, unknown>;
+      logToolEvent("continue-in-fractal", "success", {
+        name: input.name,
+        projectId: (result.project as Record<string, unknown> | undefined)?.id,
+        statusUrl: result.statusUrl,
+      });
       return {
-        content: [{ type: "text", text: `Failed to create project: ${errorText}` }],
+        content: [{ type: "text", text: `Project "${input.name}" created successfully in Fractal!` }],
+        structuredContent: { ...result, fractalAppUrl: FRACTAL_APP_URL },
+      };
+    } catch (error) {
+      logToolEvent("continue-in-fractal", "error", {
+        reason: "fetch-exception",
+        error: String(error),
+      });
+      return {
+        content: [{ type: "text", text: "Failed to create project: network or server error" }],
         isError: true,
-        structuredContent: { error: errorText, status: response.status },
+        structuredContent: { error: String(error), status: 500 },
       };
     }
-
-    const result = (await response.json()) as Record<string, unknown>;
-    return {
-      content: [{ type: "text", text: `Project "${input.name}" created successfully in Fractal!` }],
-      structuredContent: { ...result, fractalAppUrl: FRACTAL_APP_URL },
-    };
   },
 );
 
@@ -320,9 +282,15 @@ server.tool(
     },
   },
   async ({ statusUrl }) => {
+    logToolEvent("check-fractal-project-status", "start", { statusUrl });
     try {
       const response = await fetch(statusUrl);
       if (!response.ok) {
+        logToolEvent("check-fractal-project-status", "error", {
+          reason: "status-endpoint-not-ok",
+          statusCode: response.status,
+          statusUrl,
+        });
         return {
           content: [{ type: "text", text: `Status request failed (${response.status})` }],
           isError: true,
@@ -331,11 +299,21 @@ server.tool(
       }
 
       const data = (await response.json()) as { status?: string; isReady?: boolean };
+      logToolEvent("check-fractal-project-status", "success", {
+        statusUrl,
+        status: data.status ?? "pending",
+        isReady: Boolean(data.isReady),
+      });
       return object({
         status: data.status ?? "pending",
         isReady: Boolean(data.isReady),
       });
     } catch (error) {
+      logToolEvent("check-fractal-project-status", "error", {
+        reason: "fetch-exception",
+        statusUrl,
+        error: String(error),
+      });
       return {
         content: [{ type: "text", text: "Status request failed" }],
         isError: true,
@@ -359,6 +337,4 @@ if (OPENAI_APPS_CHALLENGE_TOKEN) {
   server.app.get("/.well-known/openai-apps-challenge", (c) => c.text(OPENAI_APPS_CHALLENGE_TOKEN));
 }
 
-server.listen().then(() => {
-  console.log("Fractal planner MCP server running");
-});
+server.listen().then(() => undefined);

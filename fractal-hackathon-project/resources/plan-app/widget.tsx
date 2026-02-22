@@ -1,22 +1,22 @@
 import { Puck } from "@measured/puck";
 import { McpUseProvider, useCallTool, useWidget, type WidgetMetadata } from "mcp-use/react";
-import { useEffect, useRef, useState } from "react";
-import "@measured/puck/puck.css";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
+import "@measured/puck/no-external.css";
 
 import "./styles/tokens.css";
 import "./styles/widget.css";
 import "./styles/puck-showcase6.css";
 
-import type { AppPlan } from "./schema";
-import { AppPlanSchema } from "./schema";
+import type { AppPlan, PlanAppToolInput } from "./schema";
+import { AppPlanSchema, PlanAppToolInputSchema, PlanAppToolSchema } from "./schema";
 import { Badge, Button, Card, CardHeader, CardInner, Code, Text } from "./components/ui";
 import { ProgressSteps, type Step } from "./components/ui/progress-steps";
 import { StatusBadge, type StatusType } from "./components/ui/status-badge";
 import { cn } from "./lib/cn";
 import {
   layoutSpecV3ToShowcase6Data,
-  showcase6Config,
   showcase6InternalSpecSchema,
+  showcase6Config,
   stabilizeShowcase6Data,
   type Showcase6Data,
 } from "./editor/showcase6";
@@ -24,13 +24,16 @@ import {
 export const widgetMetadata: WidgetMetadata = {
   description:
     "Interactive app-planning widget that displays a ChatGPT/MCP app plan and lets users continue building in Fractal.",
-  props: AppPlanSchema,
+  props: PlanAppToolSchema,
   exposeAsTool: false,
   metadata: {
     prefersBorder: true,
     autoResize: true,
     invoking: "Generating plan...",
     invoked: "Plan generated",
+    csp: {
+      resourceDomains: ["https://rsms.me"],
+    },
   },
 };
 
@@ -77,18 +80,25 @@ type StatusCheckOutput = {
   isReady?: boolean;
 };
 
-type DesignWidgetInput = {
-  toolName: string;
-  toolDescription?: string;
-  widgetName?: string;
-  widgetDescription?: string;
-  behaviorSummary?: string;
+type PlanWidgetState = {
+  plan?: AppPlan;
+  designsByToolId?: Record<string, CachedDesignDraft>;
 };
 
-type DesignWidgetOutput = {
-  internalSpec?: unknown;
-  summary?: string;
-};
+type JsonRecord = Record<string, unknown>;
+
+interface CachedDesignDraft {
+  toolId: string;
+  spec: Parameters<typeof layoutSpecV3ToShowcase6Data>[0];
+  data: Showcase6Data;
+  summary: string;
+  message: string;
+}
+
+interface WidgetErrorBoundaryState {
+  hasError: boolean;
+  error: Error | null;
+}
 
 function extractColorValue(value: string): string | null {
   if (!value) return null;
@@ -99,15 +109,111 @@ function extractColorValue(value: string): string | null {
   return null;
 }
 
-function firstSentence(text: string): string {
-  if (!text) return "";
-  const match = text.match(/^[^.!?]+[.!?]/);
-  return match ? match[0] : text;
-}
-
 function safeEntries(obj: Record<string, string> | undefined | null): [string, string][] {
   if (!obj || typeof obj !== "object") return [];
   return Object.entries(obj);
+}
+
+function asRecord(value: unknown): JsonRecord | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as JsonRecord;
+}
+
+function safeJsonStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function safeSpecToShowcaseData(spec: unknown): { data: Showcase6Data | null; error: string | null } {
+  const validated = showcase6InternalSpecSchema.safeParse(spec);
+  if (!validated.success) {
+    const issue = validated.error.issues[0];
+    const detail = `${issue?.path.join(".") || "root"} ${issue?.message || ""}`.trim();
+    return { data: null, error: `Invalid spec: ${detail}` };
+  }
+
+  try {
+    const nextData = stabilizeShowcase6Data(
+      layoutSpecV3ToShowcase6Data(validated.data as Parameters<typeof layoutSpecV3ToShowcase6Data>[0]),
+    );
+    return { data: nextData, error: null };
+  } catch (error) {
+    return {
+      data: null,
+      error: `Spec conversion failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function parsePlanWidgetState(value: unknown): { plan: AppPlan | null; designsByToolId: Record<string, CachedDesignDraft> } {
+  const record = asRecord(value);
+  if (!record) {
+    return { plan: null, designsByToolId: {} };
+  }
+
+  const parsedPlan = AppPlanSchema.safeParse(record.plan);
+  const plan = parsedPlan.success ? parsedPlan.data : null;
+  const rawDesigns = asRecord(record.designsByToolId);
+  if (!rawDesigns) {
+    return { plan, designsByToolId: {} };
+  }
+
+  const designsByToolId: Record<string, CachedDesignDraft> = {};
+  for (const [toolId, rawDraft] of Object.entries(rawDesigns)) {
+    const draft = asRecord(rawDraft);
+    if (!draft) continue;
+    const specResult = safeSpecToShowcaseData(draft.spec);
+    if (!specResult.data) {
+      console.warn("[plan-app] dropping corrupt design draft from state", {
+        toolId,
+        reason: specResult.error,
+      });
+      continue;
+    }
+    const message = typeof draft.message === "string" && draft.message.trim() ? draft.message : "Draft loaded.";
+    const summary = typeof draft.summary === "string" && draft.summary.trim() ? draft.summary : message;
+    designsByToolId[toolId] = {
+      toolId,
+      spec: draft.spec as Parameters<typeof layoutSpecV3ToShowcase6Data>[0],
+      data: specResult.data,
+      summary,
+      message,
+    };
+  }
+
+  return { plan, designsByToolId };
+}
+
+function extractInitialPlanInput(value: unknown): Extract<PlanAppToolInput, { type: "initial-plan" }> | null {
+  const parsed = PlanAppToolInputSchema.safeParse(value);
+  if (!parsed.success || parsed.data.type !== "initial-plan") return null;
+  return parsed.data;
+}
+
+function getToolId(tool: Tool): string {
+  return tool.name;
+}
+
+function findToolIndexById(tools: Tool[], toolId: string): number | null {
+  const idx = tools.findIndex((tool) => getToolId(tool) === toolId);
+  return idx >= 0 ? idx : null;
+}
+
+function extractToolErrorText(value: unknown): string | null {
+  const record = asRecord(value);
+  if (!record || record.isError !== true) return null;
+
+  const content = Array.isArray(record.content) ? record.content : [];
+  for (const item of content) {
+    const entry = asRecord(item);
+    if (entry && typeof entry.text === "string" && entry.text.trim()) {
+      return entry.text;
+    }
+  }
+  return "Tool returned an error.";
 }
 
 function hasFeature(value: unknown): boolean {
@@ -294,21 +400,19 @@ function ToolCard({
 function ToolDetailPane({
   tool,
   useCase,
+  hasDesignDraft,
   onDesignWidget,
   isDesigning,
   designError,
   designMessage,
-  designEditorData,
-  onDesignEditorChange,
 }: {
   tool: Tool;
   useCase?: UseCase;
+  hasDesignDraft?: boolean;
   onDesignWidget: () => void;
   isDesigning: boolean;
   designError?: string;
   designMessage?: string;
-  designEditorData: Showcase6Data | null;
-  onDesignEditorChange: (nextData: Showcase6Data) => void;
 }) {
   const params = safeEntries(tool.parameters);
   const outputs = safeEntries(tool.outputs);
@@ -326,7 +430,7 @@ function ToolDetailPane({
         </div>
         <div className="fr-design-actions">
           <Button variant="secondary" size="sm" onClick={onDesignWidget} disabled={isDesigning}>
-            {isDesigning ? "Designing..." : "Design"}
+            {isDesigning ? "Designing..." : hasDesignDraft ? "Open design" : "Design"}
           </Button>
         </div>
       </div>
@@ -385,29 +489,12 @@ function ToolDetailPane({
 
       {designError ? <p className="fr-error">{designError}</p> : null}
       {!designError && designMessage ? <p className="fr-center-subtle">{designMessage}</p> : null}
-
-      <div className="fr-fullscreen-detail__section fr-design-editor">
-        <p className="fr-section-label">Widget Editor</p>
-        {designEditorData ? (
-          <div className="fr-puck-shell">
-            <Puck
-              config={showcase6Config}
-              data={designEditorData}
-              onChange={(nextData) => onDesignEditorChange(stabilizeShowcase6Data(nextData))}
-              onPublish={(nextData) => onDesignEditorChange(stabilizeShowcase6Data(nextData))}
-            />
-          </div>
-        ) : (
-          <p className="fr-center-subtle">
-            Click <strong>Design</strong> to generate a widget spec with <code>design-widget</code> and open it in the editor.
-          </p>
-        )}
-      </div>
     </section>
   );
 }
 
 const FRACTAL_APP_URL_FALLBACK = "https://app.usefractal.dev";
+let sessionPlanCache: AppPlan | null = null;
 
 function ExternalLinkIcon() {
   return (
@@ -457,8 +544,41 @@ function LoadingCard({
   );
 }
 
-const PlanAppWidget: React.FC = () => {
-  const { props, isPending, theme, displayMode, requestDisplayMode, sendFollowUpMessage } = useWidget<AppPlan>();
+class WidgetErrorBoundary extends Component<{ children: ReactNode }, WidgetErrorBoundaryState> {
+  state: WidgetErrorBoundaryState = { hasError: false, error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    console.error("[plan-app] widget render error", error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <McpUseProvider autoSize={false}>
+          <div className="fractal-widget">
+            <Card className="fr-shell--centered">
+              <CardInner>
+                <h3 className="fr-heading-md">Widget crashed</h3>
+                <p className="fr-center-subtle">An unexpected error occurred. Check the browser console.</p>
+                {this.state.error ? <Code>{this.state.error.message}</Code> : null}
+              </CardInner>
+            </Card>
+          </div>
+        </McpUseProvider>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+const PlanAppWidgetInner: React.FC = () => {
+  const { props, output, toolInput, metadata, isPending, theme, displayMode, requestDisplayMode, sendFollowUpMessage, state, setState } =
+    useWidget<PlanAppToolInput, PlanWidgetState>();
 
   const { callTool: continueInFractal, status: submitStatus, data: submitData, error: submitError } = useCallTool<
     AppPlan,
@@ -468,25 +588,42 @@ const PlanAppWidget: React.FC = () => {
     { statusUrl: string },
     { structuredContent: StatusCheckOutput }
   >("check-fractal-project-status");
-  const {
-    callToolAsync: designWidgetAsync,
-    status: designWidgetStatus,
-    data: designWidgetData,
-    error: designWidgetError,
-  } = useCallTool<DesignWidgetInput, { structuredContent?: DesignWidgetOutput }>("design-widget");
-
   const [setupStatus, setSetupStatus] = useState<string | null>(null);
   const [setupReady, setSetupReady] = useState(false);
   const [activePanel, setActivePanel] = useState<"general" | number>("general");
+  const [designRouteToolIndex, setDesignRouteToolIndex] = useState<number | null>(null);
+  const [isDesigningRequested, setIsDesigningRequested] = useState(false);
+  const [pendingDesignToolId, setPendingDesignToolId] = useState<string | null>(null);
+  const [pendingDesignStartPropsSig, setPendingDesignStartPropsSig] = useState<string | null>(null);
   const [designEditorData, setDesignEditorData] = useState<Showcase6Data | null>(null);
   const [designWidgetMessage, setDesignWidgetMessage] = useState<string>("");
   const [designWidgetParseError, setDesignWidgetParseError] = useState<string>("");
+  const lastProcessedPropsSigRef = useRef<string | null>(null);
+  const lastProcessedToolInputSigRef = useRef<string | null>(null);
+  const lastKnownPlanRef = useRef<AppPlan | null>(null);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const parsedWidgetState = parsePlanWidgetState(state);
+  const initialPlanInput = extractInitialPlanInput(props);
+  const livePlanFromProps = initialPlanInput?.payload ?? null;
+  const plan = parsedWidgetState.plan ?? livePlanFromProps ?? sessionPlanCache ?? lastKnownPlanRef.current;
+  const designDrafts = parsedWidgetState.designsByToolId;
 
   const projectId = submitData?.structuredContent?.project?.id;
   const statusUrl = submitData?.structuredContent?.statusUrl;
   const fractalAppUrl = submitData?.structuredContent?.fractalAppUrl ?? FRACTAL_APP_URL_FALLBACK;
   const projectUrl = projectId ? `${fractalAppUrl}/project/${projectId}/builder` : fractalAppUrl;
+
+  useEffect(() => {
+    const handleSetGlobals = (event: Event) => {
+      const detail = (event as CustomEvent<{ globals?: unknown }>).detail;
+      const globals = asRecord(detail?.globals);
+      if (!globals) return;
+      console.log("[plan-app] openai:set_globals", globals);
+    };
+
+    window.addEventListener("openai:set_globals", handleSetGlobals);
+    return () => window.removeEventListener("openai:set_globals", handleSetGlobals);
+  }, []);
 
   useEffect(() => {
     if (submitStatus !== "success" || !statusUrl || setupReady) return;
@@ -519,11 +656,150 @@ const PlanAppWidget: React.FC = () => {
     };
   }, [submitStatus, statusUrl, setupReady, pollSetupStatus]);
 
-  const parsedPlan = props ? AppPlanSchema.safeParse(props) : null;
-  const plan = parsedPlan?.success ? parsedPlan.data : null;
   const tools = (plan?.tools ?? []) as Tool[];
   const dataSources = (plan?.dataSources ?? []) as DataSource[];
   const useCases = (plan?.useCases ?? []) as UseCase[];
+  const currentInputParse = props ? PlanAppToolInputSchema.safeParse(props) : null;
+  const selectedToolIndex = typeof activePanel === "number" ? activePanel : null;
+  const selectedTool = selectedToolIndex !== null ? tools[selectedToolIndex] : null;
+  const selectedUseCase = selectedToolIndex !== null ? useCases[selectedToolIndex] : undefined;
+  const selectedToolId = selectedTool ? getToolId(selectedTool) : null;
+  const selectedToolDesign = selectedToolId ? designDrafts[selectedToolId] : undefined;
+
+  useEffect(() => {
+    if (!plan) return;
+    lastKnownPlanRef.current = plan;
+    sessionPlanCache = plan;
+  }, [plan]);
+
+  useEffect(() => {
+    const processCandidate = (candidate: unknown, source: "props" | "toolInput"): boolean => {
+      if (!candidate) return false;
+      const sig = safeJsonStringify(candidate);
+      if (source === "props") {
+        if (sig === lastProcessedPropsSigRef.current) return false;
+        lastProcessedPropsSigRef.current = sig;
+      } else {
+        if (sig === lastProcessedToolInputSigRef.current) return false;
+        lastProcessedToolInputSigRef.current = sig;
+      }
+
+      const parsedInput = PlanAppToolInputSchema.safeParse(candidate);
+      const currentState = parsePlanWidgetState(state);
+      const fallbackPlanFromCandidate = extractInitialPlanInput(candidate)?.payload ?? null;
+
+      if (!parsedInput.success) {
+        return false;
+      }
+
+      if (parsedInput.data.type === "initial-plan") {
+        setState({
+          plan: parsedInput.data.payload,
+          designsByToolId: currentState.designsByToolId,
+        });
+        lastKnownPlanRef.current = parsedInput.data.payload;
+        sessionPlanCache = parsedInput.data.payload;
+        console.log("[plan-app] merged initial-plan payload into widget state", {
+          source,
+          name: parsedInput.data.payload.name,
+          tools: parsedInput.data.payload.tools?.length ?? 0,
+        });
+        return true;
+      }
+
+      const designInput = parsedInput.data;
+      const incomingToolId = designInput.payload.toolId;
+      const planForRouting = (currentState.plan ??
+        fallbackPlanFromCandidate ??
+        lastKnownPlanRef.current ??
+        sessionPlanCache ??
+        null) as AppPlan | null;
+      const planToolIds = new Set(((planForRouting?.tools ?? []) as Tool[]).map((tool) => getToolId(tool)));
+      const routeToolId =
+        typeof designRouteToolIndex === "number" && tools[designRouteToolIndex]
+          ? getToolId(tools[designRouteToolIndex] as Tool)
+          : null;
+      const fallbackToolId = routeToolId ?? selectedToolId ?? null;
+      let targetToolId = pendingDesignToolId ?? incomingToolId;
+
+      if (!pendingDesignToolId && planToolIds.size > 0 && !planToolIds.has(incomingToolId)) {
+        if (fallbackToolId && planToolIds.has(fallbackToolId)) {
+          targetToolId = fallbackToolId;
+        } else if (planToolIds.size === 1) {
+          const [onlyToolId] = Array.from(planToolIds);
+          targetToolId = onlyToolId;
+        }
+      }
+      const specResult = safeSpecToShowcaseData(designInput.payload.spec);
+      if (!specResult.data) {
+        setDesignWidgetParseError(specResult.error ?? "Invalid spec.");
+        if (pendingDesignToolId === targetToolId) {
+          setIsDesigningRequested(false);
+          setPendingDesignToolId(null);
+          setPendingDesignStartPropsSig(null);
+        }
+        console.error("[plan-app] set-tool-design schema validation failed", {
+          source,
+          error: specResult.error,
+          payload: designInput.payload,
+        });
+        return true;
+      }
+
+      const nextData = specResult.data;
+      const nextMessage = designInput.payload.summary?.trim() ? designInput.payload.summary : "Draft loaded.";
+      const nextDraft: CachedDesignDraft = {
+        toolId: targetToolId,
+        spec: designInput.payload.spec,
+        data: nextData,
+        summary: nextMessage,
+        message: nextMessage,
+      };
+      const nextDesigns = {
+        ...currentState.designsByToolId,
+        [targetToolId]: nextDraft,
+      };
+      const preservedPlan = planForRouting ?? undefined;
+      setState({
+        plan: preservedPlan,
+        designsByToolId: nextDesigns,
+      });
+      setDesignEditorData(nextData);
+      setDesignWidgetMessage(nextMessage);
+      setDesignWidgetParseError("");
+      setIsDesigningRequested(false);
+
+      const planForLookup = preservedPlan ?? null;
+      const targetIndex = planForLookup ? findToolIndexById((planForLookup.tools ?? []) as Tool[], targetToolId) : null;
+      if (targetIndex !== null) {
+        setDesignRouteToolIndex(targetIndex);
+      }
+
+      if (pendingDesignToolId && pendingDesignToolId !== incomingToolId) {
+        setDesignWidgetParseError(
+          `Received design for "${incomingToolId}" while waiting for "${pendingDesignToolId}". Applied to pending tool.`,
+        );
+      }
+      setPendingDesignToolId(null);
+      setPendingDesignStartPropsSig(null);
+      console.log("[plan-app] merged type=set-tool-design payload into widget state", {
+        source,
+        incomingToolId,
+        toolId: targetToolId,
+        summary: nextMessage,
+      });
+      return true;
+    };
+
+    if (pendingDesignToolId !== null) {
+      if (processCandidate(toolInput, "toolInput")) return;
+      processCandidate(props, "props");
+      return;
+    }
+
+    if (processCandidate(props, "props")) return;
+    processCandidate(toolInput, "toolInput");
+  }, [designRouteToolIndex, pendingDesignToolId, props, selectedToolId, setState, state, toolInput, tools]);
 
   useEffect(() => {
     if (typeof activePanel === "number" && (activePanel < 0 || activePanel >= tools.length)) {
@@ -532,13 +808,74 @@ const PlanAppWidget: React.FC = () => {
   }, [activePanel, tools.length]);
 
   useEffect(() => {
-    if (!designWidgetData) return;
-    console.log("[plan-app] design-widget response", designWidgetData);
-  }, [designWidgetData]);
+    if (typeof designRouteToolIndex === "number" && (designRouteToolIndex < 0 || designRouteToolIndex >= tools.length)) {
+      setDesignRouteToolIndex(null);
+    }
+  }, [designRouteToolIndex, tools.length]);
+
+  useEffect(() => {
+    if (displayMode !== "fullscreen" && designRouteToolIndex !== null) {
+      setDesignRouteToolIndex(null);
+    }
+  }, [displayMode, designRouteToolIndex]);
+
+  useEffect(() => {
+    if (designRouteToolIndex === null && selectedToolIndex !== null) {
+      const draftTool = tools[selectedToolIndex];
+      const draft = draftTool ? designDrafts[getToolId(draftTool)] : undefined;
+      setDesignEditorData(draft ? draft.data : null);
+      setDesignWidgetMessage(draft ? draft.message : "");
+      setDesignWidgetParseError("");
+    }
+    if (designRouteToolIndex !== null) {
+      const draftTool = tools[designRouteToolIndex];
+      const draft = draftTool ? designDrafts[getToolId(draftTool)] : undefined;
+      setDesignEditorData(draft ? draft.data : null);
+      setDesignWidgetMessage(draft ? draft.message : "");
+      setDesignWidgetParseError("");
+    }
+  }, [designDrafts, designRouteToolIndex, selectedToolIndex, tools]);
+
+  useEffect(() => {
+    const toolErrorText = extractToolErrorText(output);
+    if (pendingDesignToolId === null || !toolErrorText) return;
+    setDesignWidgetParseError(toolErrorText);
+    setIsDesigningRequested(false);
+    setPendingDesignToolId(null);
+    setPendingDesignStartPropsSig(null);
+    console.error("[plan-app] followup returned tool error", {
+      pendingDesignToolId,
+      toolInput,
+      output,
+      metadata,
+    });
+  }, [metadata, output, pendingDesignToolId, toolInput]);
+
+  useEffect(() => {
+    if (pendingDesignToolId === null) return;
+    const timeout = setTimeout(() => {
+      const currentPropsSig = safeJsonStringify(props);
+      console.error("[plan-app] set-tool-design followup timeout: no response routed to widget", {
+        pendingDesignToolId,
+        pendingDesignStartPropsSig,
+        currentPropsSig,
+        toolInput,
+        output,
+      });
+      setDesignWidgetParseError(
+        "No set-tool-design response reached this widget. The follow-up may not have called plan-app correctly.",
+      );
+      setIsDesigningRequested(false);
+      setPendingDesignToolId(null);
+      setPendingDesignStartPropsSig(null);
+    }, 15000);
+
+    return () => clearTimeout(timeout);
+  }, [pendingDesignStartPropsSig, pendingDesignToolId, output, props, toolInput]);
 
   if (isPending) {
     return (
-      <McpUseProvider autoSize>
+      <McpUseProvider autoSize={false}>
         <div className="fractal-widget" data-theme={theme}>
           <LoadingCard
             title="Generating plan..."
@@ -551,12 +888,32 @@ const PlanAppWidget: React.FC = () => {
   }
 
   if (!plan) {
-    return null;
+    const designOnlyInput = currentInputParse?.success && currentInputParse.data.type === "set-tool-design";
+    if (designOnlyInput) {
+      return (
+        <McpUseProvider autoSize={false}>
+          <div className="fractal-widget" data-theme={theme}>
+            <LoadingCard
+              title="Design update received"
+              subtitle="Waiting for plan context to render the inline planner."
+              indicator="shimmer"
+            />
+          </div>
+        </McpUseProvider>
+      );
+    }
+    return (
+      <McpUseProvider autoSize={false}>
+        <div className="fractal-widget" data-theme={theme}>
+          <LoadingCard title="Loading plan..." subtitle="Waiting for validated plan payload." indicator="shimmer" />
+        </div>
+      </McpUseProvider>
+    );
   }
 
   if (submitStatus === "pending") {
     return (
-      <McpUseProvider autoSize>
+      <McpUseProvider autoSize={false}>
         <div className="fractal-widget" data-theme={theme}>
           <LoadingCard title="Creating your project..." subtitle="This usually takes a few seconds." />
         </div>
@@ -573,7 +930,7 @@ const PlanAppWidget: React.FC = () => {
     };
 
     return (
-      <McpUseProvider autoSize>
+      <McpUseProvider autoSize={false}>
         <div className="fractal-widget" data-theme={theme}>
           <Card className="fr-shell--centered">
             <CardInner>
@@ -621,68 +978,157 @@ const PlanAppWidget: React.FC = () => {
   };
 
   const openToolInFullscreen = (toolIndex: number) => {
+    setDesignRouteToolIndex(null);
     setActivePanel(toolIndex);
     void requestDisplayMode("fullscreen");
   };
 
-  const selectedTool = typeof activePanel === "number" ? tools[activePanel] : null;
-  const selectedUseCase = typeof activePanel === "number" ? useCases[activePanel] : undefined;
-
-  const handleDesignWidget = async (tool: Tool, useCase?: UseCase) => {
-    const payload: DesignWidgetInput = {
-      toolName: tool.name,
-      toolDescription: tool.description,
-      widgetName: tool.widget?.name,
-      widgetDescription: tool.widget?.description,
-      behaviorSummary: [tool.fullDescription, useCase?.examplePrompt].filter(Boolean).join(" "),
+  const designRouteTool = designRouteToolIndex !== null ? tools[designRouteToolIndex] ?? null : null;
+  const designRouteUseCase = designRouteToolIndex !== null ? useCases[designRouteToolIndex] : undefined;
+  const toolInputDesign = (() => {
+    const parsed = PlanAppToolInputSchema.safeParse(toolInput);
+    if (!parsed.success || parsed.data.type !== "set-tool-design") return null;
+    const routeToolId = designRouteTool ? getToolId(designRouteTool) : null;
+    if (!routeToolId) return null;
+    const incomingToolId = parsed.data.payload.toolId;
+    const routedToolId = pendingDesignToolId ?? incomingToolId;
+    if (routedToolId !== routeToolId) return null;
+    const specResult = safeSpecToShowcaseData(parsed.data.payload.spec);
+    if (!specResult.data) {
+      return {
+        data: null,
+        message: "",
+        error: specResult.error ?? "Invalid spec in toolInput payload.",
+      };
+    }
+    return {
+      data: specResult.data,
+      message: parsed.data.payload.summary?.trim() || "Live draft from toolInput.",
+      error: "",
     };
+  })();
+  const effectiveDesignData = designEditorData ?? toolInputDesign?.data ?? null;
+  const effectiveDesignMessage = designWidgetMessage || toolInputDesign?.message || "";
+  const designError = designWidgetParseError || toolInputDesign?.error || "";
+
+  const handleDesignWidget = async (tool: Tool, useCase?: UseCase, toolIndex?: number) => {
+    const routeIndex = typeof toolIndex === "number" ? toolIndex : selectedToolIndex;
+    const toolId = getToolId(tool);
+    if (routeIndex !== null) {
+      setDesignRouteToolIndex(routeIndex);
+    }
+    void requestDisplayMode("fullscreen");
+    const existingDraft = designDrafts[toolId];
+    if (existingDraft) {
+      setDesignEditorData(existingDraft.data);
+      setDesignWidgetMessage(existingDraft.message);
+      setDesignWidgetParseError("");
+      setIsDesigningRequested(false);
+      setPendingDesignToolId(null);
+      setPendingDesignStartPropsSig(null);
+      return;
+    }
+
+    setIsDesigningRequested(true);
+    setPendingDesignToolId(toolId);
+    setPendingDesignStartPropsSig(safeJsonStringify(props));
+    setDesignWidgetParseError("");
+    setDesignWidgetMessage(routeIndex === null ? "Preparing design request..." : "Designing widget...");
+    const behaviorSummary = [tool.fullDescription, useCase?.examplePrompt].filter(Boolean).join(" ");
 
     const followupPrompt = [
-      "Use the design-widget tool now.",
-      `toolName: ${payload.toolName}`,
-      `widgetName: ${payload.widgetName ?? payload.toolName}`,
-      `widgetDescription: ${payload.widgetDescription ?? "No explicit widget description."}`,
-      `toolDescription: ${payload.toolDescription ?? "No description."}`,
-      `behaviorSummary: ${payload.behaviorSummary ?? "No extra behavior summary."}`,
+      "Design a widget spec for this app tool and persist it via plan-app.",
+      "",
+      "Context:",
+      `- App: ${plan.name}`,
+      `- Tool ID: ${toolId}`,
+      `- Tool name: ${tool.name}`,
+      `- Tool purpose: ${tool.description ?? "No description provided."}`,
+      `- Widget name: ${tool.widget?.name ?? tool.name}`,
+      `- Widget intent: ${tool.widget?.description ?? "Build a practical UI for this tool."}`,
+      `- Behavior summary: ${behaviorSummary || "No additional behavior summary."}`,
+      "",
+      "Use ONLY the `plan-app` tool.",
+      "Do NOT call any other tool.",
+      "Call `plan-app` with `type: \"set-tool-design\"` and follow the schema exactly.",
+      `Use \`payload.toolId\` = "${toolId}".`,
+      "After the tool call, reply with one short confirmation sentence.",
     ].join("\n");
 
     try {
+      console.log("[plan-app] Sending follow-up to request plan-app:set-tool-design", {
+        toolId,
+        prompt: followupPrompt,
+      });
       await sendFollowUpMessage(followupPrompt);
     } catch (error) {
-      console.warn("[plan-app] sendFollowUpMessage failed", error);
-    }
-
-    try {
-      setDesignWidgetParseError("");
-      const response = await designWidgetAsync(payload);
-      console.log("[plan-app] design-widget direct call", response);
-
-      const structured = response?.structuredContent;
-      const internalSpec = structured?.internalSpec;
-
-      if (!internalSpec) {
-        setDesignWidgetParseError("design-widget returned no internalSpec.");
-        return;
-      }
-
-      const validated = showcase6InternalSpecSchema.safeParse(internalSpec);
-      if (!validated.success) {
-        const issue = validated.error.issues[0];
-        setDesignWidgetParseError(`Invalid spec: ${issue?.path.join(".") || "root"} ${issue?.message || ""}`.trim());
-        return;
-      }
-
-      const nextData = stabilizeShowcase6Data(layoutSpecV3ToShowcase6Data(validated.data));
-      setDesignEditorData(nextData);
-      setDesignWidgetMessage(structured?.summary ?? "Draft loaded.");
-    } catch (error) {
+      setIsDesigningRequested(false);
+      setPendingDesignToolId(null);
+      setPendingDesignStartPropsSig(null);
       setDesignWidgetParseError(error instanceof Error ? error.message : String(error));
+      console.error("[plan-app] sendFollowUpMessage failed", error instanceof Error ? error.message : String(error));
     }
   };
 
+  if (displayMode === "fullscreen" && designRouteTool) {
+    return (
+      <McpUseProvider autoSize={false}>
+        <div className="fractal-widget fr-fullscreen-root" data-theme={theme}>
+          <div className="fr-design-route">
+            <div className="fr-design-route__topbar">
+              <div>
+                <p className="fr-fullscreen-main__eyebrow">Widget Editor</p>
+                <h3 className="fr-design-route__title">{designRouteTool.widget?.name ?? designRouteTool.name}</h3>
+              </div>
+              <div className="fr-fullscreen-main__actions">
+                <Button variant="outline" size="sm" onClick={() => setDesignRouteToolIndex(null)}>
+                  Back to tool
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    void handleDesignWidget(designRouteTool, designRouteUseCase, designRouteToolIndex === null ? undefined : designRouteToolIndex)
+                  }
+                  disabled={isDesigningRequested}
+                >
+                  {isDesigningRequested ? "Designing..." : "Redesign"}
+                </Button>
+              </div>
+            </div>
+
+            {designError ? <p className="fr-error">{designError}</p> : null}
+            {!designError && effectiveDesignMessage ? <p className="fr-center-subtle">{effectiveDesignMessage}</p> : null}
+
+            <div className="fr-design-route__canvas">
+              <div className="fr-puck-shell fr-puck-shell--route">
+                {effectiveDesignData ? (
+                  <Puck
+                    config={showcase6Config}
+                    data={effectiveDesignData}
+                    onChange={(nextData) => setDesignEditorData(stabilizeShowcase6Data(nextData))}
+                    onPublish={(nextData) => setDesignEditorData(stabilizeShowcase6Data(nextData))}
+                  />
+                ) : (
+                  <div className="fr-design-route__placeholder">
+                    <p className="fr-center-subtle">
+                      {isDesigningRequested
+                        ? "Designing widget..."
+                        : "No draft available yet. Click Redesign to generate one."}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </McpUseProvider>
+    );
+  }
+
   if (displayMode === "fullscreen") {
     return (
-      <McpUseProvider autoSize>
+      <McpUseProvider autoSize={false}>
         <div className="fractal-widget fr-fullscreen-root" data-theme={theme}>
           <div className="fr-fullscreen-layout">
             <aside className="fr-fullscreen-sidebar">
@@ -695,7 +1141,10 @@ const PlanAppWidget: React.FC = () => {
                 <p className="fr-section-label">General</p>
                 <button
                   className={cn("fr-fullscreen-nav", activePanel === "general" && "fr-fullscreen-nav--active")}
-                  onClick={() => setActivePanel("general")}
+                  onClick={() => {
+                    setDesignRouteToolIndex(null);
+                    setActivePanel("general");
+                  }}
                 >
                   Overview
                 </button>
@@ -708,7 +1157,10 @@ const PlanAppWidget: React.FC = () => {
                     <button
                       key={`${tool.name}-${index}`}
                       className={cn("fr-fullscreen-nav", activePanel === index && "fr-fullscreen-nav--active")}
-                      onClick={() => setActivePanel(index)}
+                      onClick={() => {
+                        setDesignRouteToolIndex(null);
+                        setActivePanel(index);
+                      }}
                     >
                       <span className="fr-fullscreen-nav__name">{tool.name}</span>
                       {tool.widget && (
@@ -781,14 +1233,11 @@ const PlanAppWidget: React.FC = () => {
                 <ToolDetailPane
                   tool={selectedTool}
                   useCase={selectedUseCase}
-                  onDesignWidget={() => void handleDesignWidget(selectedTool, selectedUseCase)}
-                  isDesigning={designWidgetStatus === "pending"}
-                  designError={
-                    designWidgetParseError || (designWidgetStatus === "error" ? String(designWidgetError ?? "Design failed.") : "")
-                  }
+                  hasDesignDraft={Boolean(selectedToolDesign)}
+                  onDesignWidget={() => void handleDesignWidget(selectedTool, selectedUseCase, selectedToolIndex ?? undefined)}
+                  isDesigning={isDesigningRequested}
+                  designError={designError}
                   designMessage={designWidgetMessage}
-                  designEditorData={designEditorData}
-                  onDesignEditorChange={setDesignEditorData}
                 />
               ) : null}
             </main>
@@ -799,7 +1248,7 @@ const PlanAppWidget: React.FC = () => {
   }
 
   return (
-    <McpUseProvider autoSize>
+    <McpUseProvider autoSize={false}>
       <div className="fractal-widget" data-theme={theme}>
         <Card>
           <CardInner>
@@ -891,5 +1340,11 @@ const PlanAppWidget: React.FC = () => {
     </McpUseProvider>
   );
 };
+
+const PlanAppWidget: React.FC = () => (
+  <WidgetErrorBoundary>
+    <PlanAppWidgetInner />
+  </WidgetErrorBoundary>
+);
 
 export default PlanAppWidget;

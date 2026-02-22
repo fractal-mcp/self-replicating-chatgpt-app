@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { showcase6InternalSpecSchema } from "./editor/showcase6";
 
 export const WidgetSchema = z.object({
   name: z.string().describe("Name of the UI component"),
@@ -59,6 +60,76 @@ export const AppPlanSchema = z.object({
 });
 
 export type AppPlan = z.infer<typeof AppPlanSchema>;
+
+export const PlanAppInitialPlanInputSchema = z.object({
+  type: z.enum(["initial-plan"]).describe("Initial planning operation."),
+  payload: AppPlanSchema.describe("Full app plan payload."),
+});
+
+export const PlanAppSetToolDesignInputSchema = z.object({
+  type: z
+    .enum(["set-tool-design"])
+    .describe("Sets or updates the widget design spec for one tool from the current app plan."),
+  payload: z.object({
+    toolId: z.string().describe("Tool identifier from the app plan. Must match the tool's `name` field."),
+    spec: showcase6InternalSpecSchema.describe("Showcase 6 LayoutSpec V3 JSON for the selected tool UI."),
+    summary: z.string().optional().describe("Optional one-sentence summary shown in the widget editor."),
+  }),
+});
+
+export const PlanAppToolInputSchema = z.discriminatedUnion("type", [
+  PlanAppInitialPlanInputSchema,
+  PlanAppSetToolDesignInputSchema,
+]);
+
+const PlanAppPayloadSchema = z.union([
+  AppPlanSchema,
+  z.object({
+    toolId: z.string().describe("Tool identifier from the app plan. Must match the tool's `name` field."),
+    spec: showcase6InternalSpecSchema.describe("Showcase 6 LayoutSpec V3 JSON for the selected tool UI."),
+    summary: z.string().optional().describe("Optional one-sentence summary shown in the widget editor."),
+  }),
+]);
+
+// Top-level must remain z.object(...) for mcp-use tool registration.
+// Runtime code validates against PlanAppToolInputSchema.
+export const PlanAppToolSchema = z
+  .object({
+    type: z
+      .enum(["initial-plan", "set-tool-design"])
+      .describe("Operation selector. Use exactly one type per call."),
+    payload: PlanAppPayloadSchema.describe("Payload for the selected operation type."),
+  })
+  .superRefine((value, ctx) => {
+    const parsed = PlanAppToolInputSchema.safeParse(value);
+    if (parsed.success) return;
+
+    const flattened = parsed.error.flatten();
+    const fieldErrors = flattened.fieldErrors;
+    const payloadErrors = fieldErrors.payload ?? [];
+    const typeErrors = fieldErrors.type ?? [];
+    const formErrors = flattened.formErrors ?? [];
+    const all = [...typeErrors, ...payloadErrors, ...formErrors];
+    if (all.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Invalid plan-app payload for selected type.",
+      });
+      return;
+    }
+
+    for (const message of all) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message,
+      });
+    }
+  });
+
+export type PlanAppInitialPlanInput = z.infer<typeof PlanAppInitialPlanInputSchema>;
+export type PlanAppSetToolDesignInput = z.infer<typeof PlanAppSetToolDesignInputSchema>;
+export type PlanAppToolInput = z.infer<typeof PlanAppToolInputSchema>;
+export type PlanAppToolSchemaInput = z.infer<typeof PlanAppToolSchema>;
 
 export function planToMarkdown(plan: Record<string, unknown>): string {
   const lines: string[] = [];
