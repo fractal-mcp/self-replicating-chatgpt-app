@@ -1,4 +1,6 @@
-# Fractal Hackathon Repo
+# This ChatGPT App makes ChatGPT Apps
+
+Full project here: https://usefractal.dev
 
 MCP server workspace for a Fractal hackathon prototype.
 
