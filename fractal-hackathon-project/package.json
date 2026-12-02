@@ -33,9 +33,9 @@
     "mcp-use": "latest",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "react-router": "^7.13.0",
+    "react-router": "7.18.5",
     "tailwindcss": "^4.2.0",
-    "zod": "4.3.5",
+    "zod": "4.6.6",
     "zustand": "^4.5.0"
   },
   "devDependencies": {
@@ -50,6 +50,224 @@
   },
   "overrides": {
     "sugarss": "^5.0.1",
-    "lodash": "4.17.23"
+    "lodash": "4.18.1",
+    "@vitejs/plugin-react": {
+      "@babel/core@>=7.29.0 <=7.29.6": "7.29.6"
+    },
+    "@mcp-use/inspector": {
+      "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+      "@modelcontextprotocol/sdk@>=1.26.0 <=1.32.0": {
+        ".": "1.32.0",
+        "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+        "cross-spawn@>=7.0.6 <=7.1.0": "7.1.0",
+        "express-rate-limit@>=8.2.1 <=8.2.2": {
+          ".": "8.2.2",
+          "ip-address@>=10.0.1 <=10.7.4": "10.7.4"
+        },
+        "hono@>=4.12.1 <=4.13.16": "4.13.16",
+        "zod@>=4.3.5 <=4.6.6": "4.6.6"
+      },
+      "hono@>=4.12.1 <=4.13.16": "4.13.16",
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "@modelcontextprotocol/sdk": {
+      "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+      "cross-spawn@>=7.0.6 <=7.1.0": "7.1.0",
+      "express-rate-limit@>=8.2.1 <=8.2.2": {
+        ".": "8.2.2",
+        "ip-address@>=10.0.1 <=10.7.4": "10.7.4"
+      },
+      "hono@>=4.12.1 <=4.13.16": "4.13.16",
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "mcp-use": {
+      "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+      "@modelcontextprotocol/sdk@>=1.26.0 <=1.32.0": {
+        ".": "1.32.0",
+        "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+        "cross-spawn@>=7.0.6 <=7.1.0": "7.1.0",
+        "express-rate-limit@>=8.2.1 <=8.2.2": {
+          ".": "8.2.2",
+          "ip-address@>=10.0.1 <=10.7.4": "10.7.4"
+        },
+        "hono@>=4.12.1 <=4.13.16": "4.13.16",
+        "zod@>=4.3.5 <=4.6.6": "4.6.6"
+      },
+      "hono@>=4.12.1 <=4.13.16": "4.13.16",
+      "ws@>=8.19.0 <=8.23.0": "8.23.0",
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "@mcp-ui/client": {
+      "@modelcontextprotocol/sdk@>=1.26.0 <=1.32.0": {
+        ".": "1.32.0",
+        "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+        "cross-spawn@>=7.0.6 <=7.1.0": "7.1.0",
+        "express-rate-limit@>=8.2.1 <=8.2.2": {
+          ".": "8.2.2",
+          "ip-address@>=10.0.1 <=10.7.4": "10.7.4"
+        },
+        "hono@>=4.12.1 <=4.13.16": "4.13.16",
+        "zod@>=4.3.5 <=4.6.6": "4.6.6"
+      },
+      "zod@>=3.25.76 <=4.6.6": "4.6.6"
+    },
+    "@mcp-ui/server": {
+      "@modelcontextprotocol/sdk@>=1.26.0 <=1.32.0": {
+        ".": "1.32.0",
+        "@hono/node-server@>=1.19.9 <=1.19.18": "1.19.18",
+        "cross-spawn@>=7.0.6 <=7.1.0": "7.1.0",
+        "express-rate-limit@>=8.2.1 <=8.2.2": {
+          ".": "8.2.2",
+          "ip-address@>=10.0.1 <=10.7.4": "10.7.4"
+        },
+        "hono@>=4.12.1 <=4.13.16": "4.13.16",
+        "zod@>=4.3.5 <=4.6.6": "4.6.6"
+      }
+    },
+    "@opentelemetry/exporter-logs-otlp-http": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0"
+    },
+    "@opentelemetry/otlp-exporter-base": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0"
+    },
+    "@opentelemetry/otlp-transformer": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0",
+      "protobufjs@>=7.5.4 <=7.6.5": {
+        ".": "7.6.5",
+        "@protobufjs/utf8@>=1.1.0 <=1.1.1": "1.1.1"
+      }
+    },
+    "@opentelemetry/resources": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0",
+      "@opentelemetry/core@>=2.5.1 <=2.8.0": "2.8.0"
+    },
+    "@opentelemetry/sdk-logs": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0"
+    },
+    "@opentelemetry/sdk-metrics": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0"
+    },
+    "@opentelemetry/sdk-trace-base": {
+      "@opentelemetry/core@>=2.2.0 <=2.8.0": "2.8.0"
+    },
+    "protobufjs": {
+      "@protobufjs/utf8@>=1.1.0 <=1.1.1": "1.1.1"
+    },
+    "browserslist": {
+      "baseline-browser-mapping@>=2.10.0 <=2.11.0": "2.11.0"
+    },
+    "express": {
+      "body-parser@>=2.2.2 <=2.4.0": {
+        ".": "2.4.0",
+        "qs@>=6.15.0 <=6.16.1": "6.16.1"
+      },
+      "proxy-addr@>=2.0.7 <=2.0.8": "2.0.8",
+      "qs@>=6.15.0 <=6.16.1": "6.16.1"
+    },
+    "@babel/helper-compilation-targets": {
+      "browserslist@>=4.28.1 <=4.28.7": {
+        ".": "4.28.7",
+        "baseline-browser-mapping@>=2.10.0 <=2.11.0": "2.11.0"
+      }
+    },
+    "@posthog/core": {
+      "cross-spawn@>=7.0.6 <=7.1.0": "7.1.0"
+    },
+    "posthog-js": {
+      "dompurify@>=3.3.1 <=3.4.17": "3.4.17",
+      "fflate@>=0.4.8 <=0.4.9": "0.4.9"
+    },
+    "ajv": {
+      "fast-uri@>=3.1.0 <=3.1.9": "3.1.9"
+    },
+    "express-rate-limit": {
+      "ip-address@>=10.0.1 <=10.7.4": "10.7.4"
+    },
+    "micromark-extension-math": {
+      "katex@>=0.16.28 <=0.18.2": "0.18.2"
+    },
+    "rehype-katex": {
+      "katex@>=0.16.28 <=0.18.2": "0.18.2"
+    },
+    "@langchain/core": {
+      "langsmith@>=0.5.4 <=0.6.0": {
+        ".": "0.6.0",
+        "uuid@>=10.0.0 <=11.1.1": "11.1.1"
+      },
+      "uuid@>=10.0.0 <=11.1.1": "11.1.1",
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "langchain": {
+      "langsmith@>=0.5.4 <=0.6.0": {
+        ".": "0.6.0",
+        "uuid@>=10.0.0 <=11.1.1": "11.1.1"
+      },
+      "uuid@>=10.0.0 <=11.1.1": "11.1.1",
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "@openai/apps-sdk-ui": {
+      "lodash@>=4.17.23 <=4.18.1": "4.18.1"
+    },
+    "postcss": {
+      "nanoid@>=3.3.11 <=3.3.18": "3.3.18",
+      "source-map-js@>=1.2.1 <=1.2.2": "1.2.2"
+    },
+    "router": {
+      "path-to-regexp@>=8.3.0 <=8.4.0": "8.4.0"
+    },
+    "micromatch": {
+      "picomatch@>=2.3.1 <=2.3.2": "2.3.2"
+    },
+    "@parcel/watcher": {
+      "picomatch@>=4.0.3 <=4.0.4": "4.0.4"
+    },
+    "tinyglobby": {
+      "picomatch@>=4.0.3 <=4.0.4": "4.0.4"
+    },
+    "vite": {
+      "picomatch@>=4.0.3 <=4.0.4": "4.0.4",
+      "postcss@>=8.5.6 <=8.5.23": {
+        ".": "8.5.23",
+        "nanoid@>=3.3.11 <=3.3.18": "3.3.18",
+        "source-map-js@>=1.2.1 <=1.2.2": "1.2.2"
+      },
+      "rollup@>=4.58.0 <=4.59.0": "4.59.0"
+    },
+    "body-parser": {
+      "qs@>=6.15.0 <=6.16.1": "6.16.1"
+    },
+    "react-router": "7.18.5",
+    "@tailwindcss/node": {
+      "source-map-js@>=1.2.1 <=1.2.2": "1.2.2"
+    },
+    "@mcp-use/cli": {
+      "tar@>=7.5.9 <=7.5.21": "7.5.21",
+      "ws@>=8.19.0 <=8.23.0": "8.23.0",
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "@langchain/langgraph": {
+      "uuid@>=10.0.0 <=11.1.1": "11.1.1"
+    },
+    "@langchain/langgraph-checkpoint": {
+      "uuid@>=10.0.0 <=11.1.1": "11.1.1"
+    },
+    "langsmith": {
+      "uuid@>=10.0.0 <=11.1.1": "11.1.1"
+    },
+    "@langchain/google-genai": {
+      "uuid@>=11.1.0 <=11.1.1": "11.1.1"
+    },
+    "@langchain/langgraph-sdk": {
+      "uuid@>=13.0.0 <=13.0.1": "13.0.1"
+    },
+    "@measured/puck": {
+      "uuid@>=9.0.1 <=11.1.1": "11.1.1"
+    },
+    "@langchain/anthropic": {
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    },
+    "@langchain/openai": {
+      "zod@>=4.3.5 <=4.6.6": "4.6.6"
+    }
   }
 }
